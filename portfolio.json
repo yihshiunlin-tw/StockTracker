@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "portfolio_name": "StockTracker 美股觀察組合",
+  "holdings": [
+    {
+      "symbol": "VOO",
+      "name": "Vanguard S&P 500 ETF",
+      "category": "etf",
+      "ma_period": 200,
+      "enabled": true,
+      "notes": "大盤核心 ETF"
+    },
+    {
+      "symbol": "VT",
+      "name": "Vanguard Total World Stock ETF",
+      "category": "etf",
+      "ma_period": 200,
+      "enabled": true,
+      "notes": "全球股市 ETF"
+    },
+    {
+      "symbol": "GRID",
+      "name": "First Trust NASDAQ Clean Edge Smart Grid Infrastructure ETF",
+      "category": "etf",
+      "ma_period": 200,
+      "enabled": true,
+      "notes": "電網基礎建設 ETF"
+    },
+    {
+      "symbol": "PPH",
+      "name": "VanEck Pharmaceutical ETF",
+      "category": "etf",
+      "ma_period": 200,
+      "enabled": true,
+      "notes": "製藥產業 ETF"
+    },
+    {
+      "symbol": "XLP",
+      "name": "Consumer Staples Select Sector SPDR Fund",
+      "category": "etf",
+      "ma_period": 200,
+      "enabled": true,
+      "notes": "必需消費防禦 ETF"
+    },
+    {
+      "symbol": "KOID",
+      "name": "KraneShares Global Humanoid and Embodied Intelligence Index ETF",
+      "category": "thematic_etf",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": "主題 ETF（MA50）"
+    },
+    {
+      "symbol": "AVGO",
+      "name": "Broadcom Inc.",
+      "category": "stock",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": ""
+    },
+    {
+      "symbol": "NVDA",
+      "name": "NVIDIA Corporation",
+      "category": "stock",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": ""
+    },
+    {
+      "symbol": "TSM",
+      "name": "Taiwan Semiconductor Manufacturing Co.",
+      "category": "stock",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": ""
+    },
+    {
+      "symbol": "AMZN",
+      "name": "Amazon.com, Inc.",
+      "category": "stock",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": ""
+    },
+    {
+      "symbol": "GOOG",
+      "name": "Alphabet Inc.",
+      "category": "stock",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": ""
+    },
+    {
+      "symbol": "ANT",
+      "name": "ANT",
+      "category": "stock",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": "新股資料累積中（Warmup）"
+    },
+    {
+      "symbol": "HONA",
+      "name": "HONA",
+      "category": "stock",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": ""
+    },
+    {
+      "symbol": "IONQ",
+      "name": "IonQ, Inc.",
+      "category": "stock",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": ""
+    },
+    {
+      "symbol": "NOW",
+      "name": "ServiceNow, Inc.",
+      "category": "stock",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": ""
+    },
+    {
+      "symbol": "MU",
+      "name": "Micron Technology, Inc.",
+      "category": "stock",
+      "ma_period": 50,
+      "enabled": true,
+      "notes": ""
+    }
+  ],
+  "granville": {
+    "enabled_rules": {
+      "B1": true,
+      "B2": true,
+      "B3": true,
+      "B4": true,
+      "S1": true,
+      "S2": true,
+      "S3": false,
+      "S4": true
+    },
+    "noise_mode": "standard",
+    "backtest_horizon_days": 20
+  },
+  "notifications": {
+    "enabled": false,
+    "webhook_type": "generic",
+    "webhook_url": "",
+    "dedupe_market_closed": true,
+    "notify_on_warmup": false
+  },
+  "ui": {
+    "default_period": "2y",
+    "default_chart_type": "candlestick",
+    "default_subchart": "bias",
+    "show_ma20": true,
+    "show_ma50": true,
+    "show_ma200": true
+  }
+}
