@@ -793,11 +793,43 @@
     }
 
     /* Backtest & Signals */
+    .filter-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .filter-toggle {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 8px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border-soft);
+      background: var(--bg-input);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .filter-toggle:hover { border-color: #364966; }
+    .filter-toggle.checked {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    .filter-toggle input { margin-top: 2px; accent-color: var(--blue); }
+    .filter-title { font-weight: 700; font-size: 12px; color: var(--text); }
+    .filter-sub { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+
+    .filter-pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
     .bt-kpi-grid {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       gap: 10px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     @media (max-width: 1120px) {
       .bt-kpi-grid { grid-template-columns: repeat(2, 1fr); }
@@ -1039,9 +1071,20 @@
         </div>
 
         <div class="drawer-section">
+          <h4>
+            <span>科技股強化濾網與進階回測</span>
+            <span style="display:flex; gap:4px;">
+              <button id="filtersAllOnBtn" class="btn btn-sm" style="padding:2px 6px; font-size:10px;">全開</button>
+              <button id="filtersAllOffBtn" class="btn btn-sm" style="padding:2px 6px; font-size:10px;">全關</button>
+            </span>
+          </h4>
+          <div id="filterToggles" class="filter-list"></div>
+        </div>
+
+        <div class="drawer-section">
           <h4><span>回測視窗</span></h4>
           <div class="field">
-            <label for="horizonInput">回測持有／避險天數（交易日）</label>
+            <label for="horizonInput">主回測持有／避險天數（交易日，另有 60 日趨勢視窗）</label>
             <input id="horizonInput" type="number" min="5" max="120" value="20" />
           </div>
         </div>
@@ -1255,26 +1298,52 @@
           <span id="btConfigSummary" style="font-weight:400; text-transform:none; color:var(--text-muted);"></span>
         </div>
 
+        <div id="activeFilterPills" class="filter-pill-row"></div>
+
         <div class="bt-kpi-grid">
           <div class="kv-box">
-            <div class="kv-label">買入訊號 20 日勝率</div>
+            <div class="kv-label">買入訊號 <span class="bt-h-days">20</span> 日勝率</div>
             <div id="btBuyWinRate" class="kv-value mono up">—</div>
             <div id="btBuySub" class="kv-sub mono">—</div>
           </div>
           <div class="kv-box" style="border-color:rgba(239,68,68,0.3);">
-            <div class="kv-label">賣出訊號 20 日避險勝率</div>
+            <div class="kv-label">賣出訊號 <span class="bt-h-days">20</span> 日避險勝率</div>
             <div id="btSellHedgeRate" class="kv-value mono" style="color:#fbbf24;">—</div>
             <div id="btSellSub" class="kv-sub mono">—</div>
           </div>
           <div class="kv-box">
-            <div class="kv-label">買入平均 20 日報酬</div>
+            <div class="kv-label">買入平均 <span class="bt-h-days">20</span> 日報酬</div>
             <div id="btBuyAvg" class="kv-value mono">—</div>
             <div id="btBuyMed" class="kv-sub mono">中位數: —</div>
           </div>
           <div class="kv-box">
             <div class="kv-label">賣出平均避險幅度</div>
             <div id="btSellAvoid" class="kv-value mono">—</div>
-            <div id="btSellStockAvg" class="kv-sub mono">標的 20 日均漲跌: —</div>
+            <div id="btSellStockAvg" class="kv-sub mono">標的均漲跌: —</div>
+          </div>
+        </div>
+
+        <!-- Extended Backtest Row (Profit Factor / Payoff Ratio + 60-Day Dual Window) -->
+        <div id="btExtendedGrid" class="bt-kpi-grid" style="display:none;">
+          <div class="kv-box" style="border-color:rgba(56,189,248,0.32);">
+            <div class="kv-label">買入盈虧比 (Profit Factor)</div>
+            <div id="btBuyPF" class="kv-value mono" style="color:var(--blue);">—</div>
+            <div id="btBuyPayoff" class="kv-sub mono">均賺÷均賠: —</div>
+          </div>
+          <div class="kv-box" style="border-color:rgba(245,158,11,0.32);">
+            <div class="kv-label">賣出避險盈虧比 (Hedge PF)</div>
+            <div id="btSellPF" class="kv-value mono" style="color:var(--amber);">—</div>
+            <div id="btSellPayoff" class="kv-sub mono">均避÷賣飛: —</div>
+          </div>
+          <div class="kv-box" style="border-color:rgba(16,185,129,0.28);">
+            <div class="kv-label">60 日波段買入勝率 / 均報</div>
+            <div id="btBuy60" class="kv-value mono up">—</div>
+            <div id="btBuy60Sub" class="kv-sub mono">—</div>
+          </div>
+          <div class="kv-box" style="border-color:rgba(167,139,250,0.3);">
+            <div class="kv-label">60 日波段賣出避險 / 均避</div>
+            <div id="btSell60" class="kv-value mono" style="color:var(--purple);">—</div>
+            <div id="btSell60Sub" class="kv-sub mono">—</div>
           </div>
         </div>
 
@@ -1289,14 +1358,15 @@
                 <th>訊號價</th>
                 <th>基準均線</th>
                 <th>乖離率</th>
-                <th>20 日後收盤</th>
-                <th>20 日漲跌</th>
+                <th><span class="bt-h-days">20</span> 日後收盤</th>
+                <th><span class="bt-h-days">20</span> 日漲跌</th>
+                <th id="th60d" style="display:none;">60 日漲跌</th>
                 <th>回測判定</th>
                 <th>觸發原因</th>
               </tr>
             </thead>
             <tbody id="signalsTbody">
-              <tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:18px;">載入中...</td></tr>
+              <tr><td colspan="10" style="text-align:center; color:var(--text-muted); padding:18px;">載入中...</td></tr>
             </tbody>
           </table>
         </div>
@@ -1443,8 +1513,9 @@
     if (!state.portfolio) return;
     const g = state.portfolio.granville;
     const enabledCount = Object.values(g.enabled_rules).filter(Boolean).length;
+    const filterCount = Object.values(g.filters || {}).filter(Boolean).length;
     const modeLabel = (state.meta?.noise_presets?.[g.noise_mode]?.label || g.noise_mode).replace('模式', '');
-    $('drawerBadge').textContent = `${enabledCount}/8 ${modeLabel}`;
+    $('drawerBadge').textContent = `${enabledCount}/8 ${modeLabel}・${filterCount}/4濾網`;
   }
 
   function renderSidebar() {
@@ -1558,6 +1629,56 @@
       modeGroup.appendChild(btn);
     }
     $('noiseModeDesc').textContent = state.meta.noise_presets[g.noise_mode]?.description || '';
+
+    // 4 toggleable enhancement filters
+    const filterWrap = $('filterToggles');
+    filterWrap.innerHTML = '';
+    const filtersState = g.filters || {};
+    const allFilters = state.meta.all_filters || [];
+    for (const fkey of allFilters) {
+      const fm = state.meta.filter_meta[fkey];
+      if (!fm) continue;
+      const checked = !!filtersState[fkey];
+      const label = document.createElement('label');
+      label.className = 'filter-toggle' + (checked ? ' checked' : '');
+      label.title = fm.description;
+      label.innerHTML = `
+        <input type="checkbox" data-filter="${fkey}" ${checked ? 'checked' : ''} />
+        <div>
+          <div class="filter-title">${fm.name}</div>
+          <div class="filter-sub">${fm.short}</div>
+        </div>
+      `;
+      label.querySelector('input').addEventListener('change', (e) => {
+        const isExtOnly = (fkey === 'extended_backtest_metrics');
+        patchPortfolio(
+          { granville: { filters: { [fkey]: e.target.checked } } },
+          `已${e.target.checked ? '開啟' : '關閉'}「${fm.name}」並寫入 portfolio.json`,
+          !isExtOnly
+        ).then(() => {
+          if (isExtOnly && state.currentAnalysis) {
+            state.currentAnalysis.granville.filters = {
+              ...(state.currentAnalysis.granville.filters || {}),
+              [fkey]: e.target.checked,
+            };
+            renderBacktest(state.currentAnalysis);
+          }
+        });
+      });
+      filterWrap.appendChild(label);
+    }
+
+    $('filtersAllOnBtn').onclick = () => {
+      const allOn = {};
+      for (const fk of allFilters) allOn[fk] = true;
+      patchPortfolio({ granville: { filters: allOn } }, '已全部開啟科技股強化濾網並寫入 portfolio.json', true);
+    };
+    $('filtersAllOffBtn').onclick = () => {
+      const allOff = {};
+      for (const fk of allFilters) allOff[fk] = false;
+      patchPortfolio({ granville: { filters: allOff } }, '已全部關閉濾網（純經典葛蘭碧）並寫入 portfolio.json', true);
+    };
+
     $('horizonInput').value = g.backtest_horizon_days || 20;
 
     $('notifEnabled').checked = !!n.enabled;
@@ -1787,14 +1908,43 @@
     drawCharts();
   }
 
+  function fmtPF(v) {
+    if (v === null || v === undefined || Number.isNaN(v)) return '—';
+    if (Number(v) >= 99) return '∞';
+    return Number(v).toFixed(2);
+  }
+
   function renderBacktest(data) {
     const g = data.granville;
     const bt = g.backtest;
     const enabledRules = data.granville_config?.enabled_rules || state.portfolio?.granville?.enabled_rules || {};
+    const filters = state.portfolio?.granville?.filters || g.filters || {};
+    const showExt = !!filters.extended_backtest_metrics;
     const modeLabel = state.meta?.noise_presets?.[g.noise_mode]?.label || g.noise_mode;
+    const hDays = bt.horizon_days || 20;
 
-    $('btHorizonLabel').textContent = bt.horizon_days || 20;
-    $('btConfigSummary').textContent = `基準 MA${g.ma_period} • ${modeLabel} • 總訊號 ${bt.total_signals} 筆（已滿 ${bt.horizon_days} 日：${bt.matured_signals} 筆）`;
+    $('btHorizonLabel').textContent = hDays;
+    document.querySelectorAll('.bt-h-days').forEach(el => { el.textContent = hDays; });
+    $('btConfigSummary').textContent = `基準 MA${g.ma_period} • ${modeLabel} • 總訊號 ${bt.total_signals} 筆（已滿 ${hDays} 日：${bt.matured_signals} 筆）`;
+
+    // Active filter pills
+    const pillRow = $('activeFilterPills');
+    pillRow.innerHTML = '';
+    const fMeta = state.meta?.filter_meta || {};
+    const activeKeys = (state.meta?.all_filters || []).filter(k => !!filters[k]);
+    if (activeKeys.length) {
+      for (const fk of activeKeys) {
+        const sp = document.createElement('span');
+        sp.className = 'pill pill-blue';
+        sp.textContent = `✓ ${fMeta[fk]?.name || fk}`;
+        pillRow.appendChild(sp);
+      }
+    } else {
+      const sp = document.createElement('span');
+      sp.className = 'pill pill-muted';
+      sp.textContent = '純經典葛蘭碧模式（無強化濾網）';
+      pillRow.appendChild(sp);
+    }
 
     $('btBuyWinRate').textContent = bt.buy.win_rate_pct != null ? `${bt.buy.win_rate_pct.toFixed(1)}%` : '—';
     $('btBuySub').textContent = `勝 ${bt.buy.wins} / 成熟 ${bt.buy.matured}（共 ${bt.buy.count} 筆）`;
@@ -1808,7 +1958,40 @@
 
     $('btSellAvoid').textContent = bt.sell.avg_avoided_drop_pct != null ? fmtPct(bt.sell.avg_avoided_drop_pct) : '—';
     $('btSellAvoid').className = 'kv-value mono ' + ((bt.sell.avg_avoided_drop_pct ?? 0) >= 0 ? 'up' : 'down');
-    $('btSellStockAvg').textContent = `賣後 20 日標的均漲跌：${bt.sell.avg_stock_return_pct != null ? fmtPct(bt.sell.avg_stock_return_pct) : '—'}`;
+    $('btSellStockAvg').textContent = `賣後 ${hDays} 日標的均漲跌：${bt.sell.avg_stock_return_pct != null ? fmtPct(bt.sell.avg_stock_return_pct) : '—'}`;
+
+    // Extended backtest metrics (Profit Factor, Payoff Ratio, 60-day dual window)
+    const extGrid = $('btExtendedGrid');
+    const th60d = $('th60d');
+    if (showExt) {
+      extGrid.style.display = 'grid';
+      th60d.style.display = '';
+      $('btBuyPF').textContent = fmtPF(bt.buy.profit_factor);
+      const bWin = bt.buy.avg_win_pct != null ? `+${bt.buy.avg_win_pct.toFixed(1)}%` : '—';
+      const bLoss = bt.buy.avg_loss_pct != null ? `-${bt.buy.avg_loss_pct.toFixed(1)}%` : '—';
+      $('btBuyPayoff').textContent = `均賺 ${bWin} / 均賠 ${bLoss} (${fmtPF(bt.buy.payoff_ratio)}x)`;
+
+      $('btSellPF').textContent = fmtPF(bt.sell.profit_factor);
+      const sWin = bt.sell.avg_win_pct != null ? `+${bt.sell.avg_win_pct.toFixed(1)}%` : '—';
+      const sLoss = bt.sell.avg_loss_pct != null ? `-${bt.sell.avg_loss_pct.toFixed(1)}%` : '—';
+      $('btSellPayoff').textContent = `均避 ${sWin} / 賣飛 ${sLoss} (${fmtPF(bt.sell.payoff_ratio)}x)`;
+
+      const h60 = bt.horizon_60d || { buy: {}, sell: {} };
+      const b60 = h60.buy || {};
+      const s60 = h60.sell || {};
+      $('btBuy60').textContent = b60.win_rate_pct != null
+        ? `${b60.win_rate_pct.toFixed(1)}% / ${fmtPct(b60.avg_return_pct)}`
+        : '—';
+      $('btBuy60Sub').textContent = `滿 60 日 ${b60.matured || 0} 筆 • PF ${fmtPF(b60.profit_factor)}`;
+
+      $('btSell60').textContent = s60.hedge_win_rate_pct != null
+        ? `${s60.hedge_win_rate_pct.toFixed(1)}% / ${fmtPct(s60.avg_avoided_drop_pct)}`
+        : '—';
+      $('btSell60Sub').textContent = `滿 60 日 ${s60.matured || 0} 筆 • PF ${fmtPF(s60.profit_factor)}`;
+    } else {
+      extGrid.style.display = 'none';
+      th60d.style.display = 'none';
+    }
 
     // Per-rule stats chips
     const bar = $('ruleStatsBar');
@@ -1822,6 +2005,7 @@
       const wrText = r.win_rate_pct != null ? `${r.win_rate_pct.toFixed(0)}%` : '—';
       const retVal = r.side === 'buy' ? r.avg_return_pct : r.avg_avoided_drop_pct;
       const retText = retVal != null ? fmtPct(retVal) : '—';
+      const pfHtml = showExt ? `<div class="mono muted" style="font-size:10px;">PF ${fmtPF(r.profit_factor)}</div>` : '';
       chip.innerHTML = `
         <div class="rule-stat-top">
           <span class="${sideCls}">${code}</span>
@@ -1829,18 +2013,20 @@
         </div>
         <div class="mono" style="font-size:11px;">${r.side === 'buy' ? '勝率' : '避險'} <strong>${wrText}</strong></div>
         <div class="mono muted" style="font-size:10.5px;">${r.side === 'buy' ? '均報' : '均避'} ${retText}</div>
+        ${pfHtml}
       `;
       bar.appendChild(chip);
     }
 
     // Signals table (newest first)
     const tbody = $('signalsTbody');
+    const colSpan = showExt ? 10 : 9;
     const sigs = [...(g.signals || [])].reverse();
     if (!sigs.length) {
       const msg = g.status === 'warmup'
         ? g.warmup_message
-        : '目前設定下無符合條件的葛蘭碧買賣點（可在左側抽屜調整規則或降噪模式）。';
-      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:18px;">${msg}</td></tr>`;
+        : '目前設定下無符合條件的葛蘭碧買賣點（可在左側抽屜調整規則、降噪模式或濾網開關）。';
+      tbody.innerHTML = `<tr><td colspan="${colSpan}" style="text-align:center; color:var(--text-muted); padding:18px;">${msg}</td></tr>`;
       return;
     }
 
@@ -1865,6 +2051,10 @@
             : `<span class="pill pill-red">✕ 續漲 (${fmtPct(s.hedge_avoided_pct)})</span>`;
         }
       }
+      const ret60Cls = (s.return_60d_pct ?? 0) >= 0 ? 'up' : 'down';
+      const td60Html = showExt
+        ? `<td class="mono ${ret60Cls}">${s.return_60d_pct != null ? fmtPct(s.return_60d_pct) : '—'}${s.matured_60d ? '' : ' <span class="muted" style="font-size:10px;">(進行中)</span>'}</td>`
+        : '';
       tr.innerHTML = `
         <td class="mono">${s.date}</td>
         <td><span class="pill ${pillCls}">${s.rule} ${s.name}</span></td>
@@ -1873,6 +2063,7 @@
         <td class="mono ${s.bias_pct >= 0 ? 'up' : 'down'}">${fmtPct(s.bias_pct)}</td>
         <td class="mono">${fmtPrice(s.eval_close)} <span class="muted" style="font-size:10px;">(${s.eval_date})</span></td>
         <td class="mono ${retCls}">${fmtPct(s.return_20d_pct)}</td>
+        ${td60Html}
         <td>${verdictHtml}</td>
         <td class="reason-cell">${s.reason}</td>
       `;

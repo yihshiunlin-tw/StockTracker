@@ -22,9 +22,11 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from granville_scanner import DEFAULT_STATE_PATH, format_console_report, run_scan
 from stocktracker_core import (
+    ALL_FILTERS,
     ALL_RULES,
     CATEGORY_LABELS,
     DEFAULT_PORTFOLIO_PATH,
+    GRANVILLE_FILTER_META,
     GRANVILLE_RULE_META,
     NOISE_PRESETS,
     PortfolioStore,
@@ -206,6 +208,8 @@ def make_handler(ctx: StockTrackerContext) -> type[BaseHTTPRequestHandler]:
                             "meta": {
                                 "all_rules": list(ALL_RULES),
                                 "rule_meta": GRANVILLE_RULE_META,
+                                "all_filters": list(ALL_FILTERS),
+                                "filter_meta": GRANVILLE_FILTER_META,
                                 "noise_presets": NOISE_PRESETS,
                                 "category_labels": CATEGORY_LABELS,
                             },

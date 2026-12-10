@@ -134,16 +134,22 @@
   "granville": {
     "enabled_rules": {
       "B1": true,
-      "B2": true,
+      "B2": false,
       "B3": true,
-      "B4": true,
+      "B4": false,
       "S1": true,
       "S2": true,
       "S3": false,
-      "S4": true
+      "S4": false
     },
-    "noise_mode": "standard",
-    "backtest_horizon_days": 20
+    "noise_mode": "strict",
+    "backtest_horizon_days": 60,
+    "filters": {
+      "adaptive_bias": true,
+      "ma200_trend_filter": true,
+      "volume_momentum_confirm": true,
+      "extended_backtest_metrics": true
+    }
   },
   "notifications": {
     "enabled": false,

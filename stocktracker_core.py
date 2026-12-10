@@ -103,6 +103,47 @@ DEFAULT_ENABLED_RULES: dict[str, bool] = {
     "S4": True,
 }
 
+ALL_FILTERS = (
+    "adaptive_bias",
+    "ma200_trend_filter",
+    "volume_momentum_confirm",
+    "extended_backtest_metrics",
+)
+
+DEFAULT_GRANVILLE_FILTERS: dict[str, bool] = {
+    "adaptive_bias": True,
+    "ma200_trend_filter": True,
+    "volume_momentum_confirm": True,
+    "extended_backtest_metrics": True,
+}
+
+GRANVILLE_FILTER_META: dict[str, dict[str, str]] = {
+    "adaptive_bias": {
+        "key": "adaptive_bias",
+        "name": "波動率自適應乖離 (Z-Score)",
+        "short": "以近 60 日乖離標準差取代固定百分比",
+        "description": "針對高波動科技股自動放寬 B4/S4 極端乖離門檻（±2σ），避免強勢主升段過早賣飛或過早接刀。",
+    },
+    "ma200_trend_filter": {
+        "key": "ma200_trend_filter",
+        "name": "MA200 大趨勢濾網",
+        "short": "順勢買點需站上多頭格局，避開空頭接刀",
+        "description": "MA50 標的在 MA200 可用時，B2/B3 需處於長多頭（收盤 > MA200 或 MA50 > MA200），S2/S3 需處於長空頭或轉弱格局。",
+    },
+    "volume_momentum_confirm": {
+        "key": "volume_momentum_confirm",
+        "name": "量能＋RSI/MACD 動能確認",
+        "short": "B1/S1 需帶量，S4 等高檔 RSI/MACD 轉弱",
+        "description": "突破／跌破需搭配 20 日均量放大與動能方向確認；S4 正乖離賣點需等 RSI 超買回落或 MACD 柱縮窄再觸發。",
+    },
+    "extended_backtest_metrics": {
+        "key": "extended_backtest_metrics",
+        "name": "盈虧比＋20/60 日雙視窗回測",
+        "short": "顯示 Profit Factor、均賺÷均賠與 60 日趨勢績效",
+        "description": "同時呈現盈虧比（Profit Factor）、賺賠比（均賺÷均賠）與 60 交易日波段回測，避免低估高盈虧比趨勢策略。",
+    },
+}
+
 NOISE_PRESETS: dict[str, dict[str, Any]] = {
     "sensitive": {
         "label": "靈敏模式",
@@ -118,6 +159,7 @@ NOISE_PRESETS: dict[str, dict[str, Any]] = {
         "bias_extreme_pos_50": 11.0,
         "bias_extreme_neg_200": -12.0,
         "bias_extreme_pos_200": 18.0,
+        "bias_z_threshold": 1.75,
         "require_candle_confirm": False,
     },
     "standard": {
@@ -134,6 +176,7 @@ NOISE_PRESETS: dict[str, dict[str, Any]] = {
         "bias_extreme_pos_50": 14.0,
         "bias_extreme_neg_200": -15.0,
         "bias_extreme_pos_200": 22.0,
+        "bias_z_threshold": 2.0,
         "require_candle_confirm": True,
     },
     "strict": {
@@ -150,6 +193,7 @@ NOISE_PRESETS: dict[str, dict[str, Any]] = {
         "bias_extreme_pos_50": 18.0,
         "bias_extreme_neg_200": -20.0,
         "bias_extreme_pos_200": 28.0,
+        "bias_z_threshold": 2.3,
         "require_candle_confirm": True,
     },
 }
@@ -181,6 +225,7 @@ def default_portfolio_data() -> dict[str, Any]:
             "enabled_rules": dict(DEFAULT_ENABLED_RULES),
             "noise_mode": "standard",
             "backtest_horizon_days": 20,
+            "filters": dict(DEFAULT_GRANVILLE_FILTERS),
         },
         "notifications": {
             "enabled": False,
@@ -265,6 +310,13 @@ def normalize_portfolio(raw: dict[str, Any] | None) -> dict[str, Any]:
         except (TypeError, ValueError):
             pass
 
+        filters = dict(DEFAULT_GRANVILLE_FILTERS)
+        if isinstance(raw_gran.get("filters"), dict):
+            for fkey in ALL_FILTERS:
+                if fkey in raw_gran["filters"]:
+                    filters[fkey] = bool(raw_gran["filters"][fkey])
+        out["granville"]["filters"] = filters
+
     raw_notif = raw.get("notifications")
     if isinstance(raw_notif, dict):
         out["notifications"]["enabled"] = bool(raw_notif.get("enabled", False))
@@ -332,6 +384,10 @@ class PortfolioStore:
                             rules = dict(merged.get("enabled_rules", {}))
                             rules.update(v)
                             merged["enabled_rules"] = rules
+                        elif k == "filters" and isinstance(v, dict):
+                            flt = dict(merged.get("filters", {}))
+                            flt.update(v)
+                            merged["filters"] = flt
                         else:
                             merged[k] = v
                     current[nested_key] = merged
@@ -979,8 +1035,32 @@ def calc_macd(
     return {"dif": dif, "dea": dea, "hist": hist}
 
 
+def calc_rolling_zscore(
+    values: list[float | None],
+    window: int = 60,
+    min_periods: int = 30,
+) -> list[float | None]:
+    """Compute rolling Z-score of a numeric series using only standard library."""
+    n = len(values)
+    out: list[float | None] = [None] * n
+    for i in range(n):
+        v = values[i]
+        if v is None:
+            continue
+        start = max(0, i - window + 1)
+        sample = [x for x in values[start : i + 1] if x is not None]
+        if len(sample) < min_periods:
+            continue
+        mean = sum(sample) / len(sample)
+        var = sum((x - mean) ** 2 for x in sample) / (len(sample) - 1)
+        std = math.sqrt(var)
+        if std > 1e-6:
+            out[i] = round((v - mean) / std, 2)
+    return out
+
+
 # ---------------------------------------------------------------------------
-# Granville's 8 Rules Engine & 20-Day Backtest
+# Granville's 8 Rules Engine & 20/60-Day Backtest
 # ---------------------------------------------------------------------------
 
 def detect_granville_signals(
@@ -989,13 +1069,25 @@ def detect_granville_signals(
     enabled_rules: dict[str, bool] | None = None,
     noise_mode: str = "standard",
     horizon_days: int = 20,
+    filters: dict[str, bool] | None = None,
+    secondary_horizon_days: int = 60,
 ) -> dict[str, Any]:
-    """Detect Granville's 8 rules signals and compute 20-day forward backtest."""
+    """Detect Granville's 8 rules signals with optional toggleable filters and dual-horizon backtest."""
     rules_cfg = dict(DEFAULT_ENABLED_RULES)
     if enabled_rules:
         for code in ALL_RULES:
             if code in enabled_rules:
                 rules_cfg[code] = bool(enabled_rules[code])
+
+    filters_cfg = dict(DEFAULT_GRANVILLE_FILTERS)
+    if filters:
+        for fkey in ALL_FILTERS:
+            if fkey in filters:
+                filters_cfg[fkey] = bool(filters[fkey])
+
+    use_adaptive_bias = filters_cfg["adaptive_bias"]
+    use_ma200_trend = filters_cfg["ma200_trend_filter"]
+    use_vol_mom = filters_cfg["volume_momentum_confirm"]
 
     preset = NOISE_PRESETS.get(noise_mode, NOISE_PRESETS["standard"])
     slope_lb = int(preset["slope_lookback"])
@@ -1003,8 +1095,14 @@ def detect_granville_signals(
     total_bars = len(bars)
 
     closes = [float(b["close"]) for b in bars]
+    volumes = [float(b.get("volume") or 0.0) for b in bars]
     ma_series = calc_sma(closes, ma_period)
+    ma200_series = calc_sma(closes, 200)
     bias_series = calc_bias(closes, ma_series)
+    bias_z_series = calc_rolling_zscore(bias_series, window=60, min_periods=30)
+    rsi14_series = calc_rsi(closes, 14)
+    macd_series = calc_macd(closes, 12, 26, 9)
+    vol_ma20_series = calc_sma(volumes, 20)
 
     if total_bars < required_bars:
         progress = round(min(100.0, total_bars / required_bars * 100.0), 1) if required_bars > 0 else 0.0
@@ -1012,6 +1110,7 @@ def detect_granville_signals(
             "status": "warmup",
             "ma_period": ma_period,
             "noise_mode": noise_mode if noise_mode in NOISE_PRESETS else "standard",
+            "filters": filters_cfg,
             "bars_available": total_bars,
             "bars_required": required_bars,
             "warmup_remaining": max(0, required_bars - total_bars),
@@ -1021,12 +1120,13 @@ def detect_granville_signals(
             "latest_signal": None,
             "today_signals": [],
             "recent_signals_5d": [],
-            "backtest": _empty_backtest(horizon_days),
+            "backtest": _empty_backtest(horizon_days, secondary_horizon_days),
         }
 
     is_long_ma = ma_period >= 150
     neg_extreme = float(preset["bias_extreme_neg_200"] if is_long_ma else preset["bias_extreme_neg_50"])
     pos_extreme = float(preset["bias_extreme_pos_200"] if is_long_ma else preset["bias_extreme_pos_50"])
+    z_thresh = float(preset.get("bias_z_threshold", 2.0))
     flat_tol = float(preset["slope_flat_tol"])
     buf_pct = float(preset["breakout_buffer"])
     pullback_band = float(preset["pullback_band"])
@@ -1042,6 +1142,14 @@ def detect_granville_signals(
         curr_ma = ma_series[i]
         if prev_ma and curr_ma:
             slopes[i] = (curr_ma - prev_ma) / prev_ma * 100.0
+
+    # Compute MA200 slope (%) for long-term trend filter
+    ma200_slopes: list[float | None] = [None] * total_bars
+    for i in range(200 - 1 + 10, total_bars):
+        p200 = ma200_series[i - 10]
+        c200 = ma200_series[i]
+        if p200 and c200:
+            ma200_slopes[i] = (c200 - p200) / p200 * 100.0
 
     signals: list[dict[str, Any]] = []
     last_side_idx: dict[str, int] = {"buy": -10**9, "sell": -10**9}
@@ -1069,6 +1177,20 @@ def detect_granville_signals(
         h = float(bar["high"])
         l = float(bar["low"])
         pc = float(prev_bar["close"])
+        vol = volumes[i]
+        vma20 = vol_ma20_series[i]
+        vol_ratio = (vol / vma20) if (vma20 and vma20 > 0 and vol > 0) else None
+
+        rsi = rsi14_series[i]
+        prev_rsi = rsi14_series[i - 1]
+        m_hist = macd_series["hist"][i]
+        prev_m_hist = macd_series["hist"][i - 1]
+        prev2_m_hist = macd_series["hist"][i - 2] if i >= 2 else None
+
+        prev_z = bias_z_series[i - 1]
+        curr_z = bias_z_series[i]
+        ma200_val = ma200_series[i]
+        ma200_slp = ma200_slopes[i]
 
         ma_rising = slope > flat_tol
         ma_falling = slope < -flat_tol
@@ -1077,6 +1199,29 @@ def detect_granville_signals(
 
         bull_candle = (c > pc) and (not req_candle or c >= o)
         bear_candle = (c < pc) and (not req_candle or c <= o)
+
+        # Long-term MA200 trend helpers (gracefully neutral when MA200 not yet available)
+        ma200_bull_ok = True
+        ma200_bear_ok = True
+        ma200_b4_ok = True
+        if use_ma200_trend and ma200_val is not None:
+            if not is_long_ma:
+                ma200_bull_ok = (c > ma200_val) or (ma > ma200_val)
+                ma200_bear_ok = (c < ma200_val) or (ma < ma200_val)
+                ma200_b4_ok = (c >= ma200_val * 0.85) or (ma200_slp is not None and ma200_slp > -3.0)
+            else:
+                ma200_bull_ok = slope >= 0.0
+                ma200_bear_ok = slope <= 0.0
+
+        # Volume & Momentum confirmation helpers
+        macd_turning_up = (m_hist is not None and prev_m_hist is not None and m_hist >= prev_m_hist)
+        macd_turning_down = (m_hist is not None and prev_m_hist is not None and m_hist <= prev_m_hist)
+        macd_fading_high = (
+            m_hist is not None
+            and prev_m_hist is not None
+            and m_hist < prev_m_hist
+            and (prev2_m_hist is None or prev_m_hist <= prev2_m_hist or prev_m_hist > 0)
+        )
 
         # Recent position context
         recent_start = max(ma_period - 1, i - fb_win)
@@ -1100,12 +1245,14 @@ def detect_granville_signals(
 
         triggered_code: str | None = None
         reason = ""
+        filter_notes: list[str] = []
 
-        # --- BUY RULES (priority: B1 -> B2 -> B3 -> B4) ---
+        # --- BUY RULES (priority: B2 -> B1 -> B3 -> B4) ---
         # B2: Rising MA + brief false breakdown below MA + reclaim above MA
         if (
             rules_cfg["B2"]
             and ma_rising
+            and ma200_bull_ok
             and pc <= prev_ma * (1.0 + buf_pct / 200.0)
             and c > ma * (1.0 + buf_pct / 100.0)
             and 1 <= len(recent_below) <= max(3, fb_win - 2)
@@ -1116,7 +1263,8 @@ def detect_granville_signals(
                 (bias_series[j] for j in recent_below if bias_series[j] is not None),
                 default=0.0,
             )
-            if min_recent_bias >= -fb_max_depth:
+            mom_ok = (not use_vol_mom) or ((rsi is None or rsi >= 45.0) and (m_hist is None or macd_turning_up))
+            if min_recent_bias >= -fb_max_depth and mom_ok:
                 triggered_code = "B2"
                 reason = f"MA{ma_period} 上揚（斜率 {slope:+.2f}%），短暫假跌破後站回均線上方（乖離 {bias:+.2f}%）"
 
@@ -1130,39 +1278,51 @@ def detect_granville_signals(
             and longer_below_count >= 5
             and bull_candle
         ):
-            triggered_code = "B1"
-            reason = f"MA{ma_period} 轉平翻揚（斜率 {slope:+.2f}%），股價由下突破均線（乖離 {bias:+.2f}%）"
+            vol_ok = (not use_vol_mom) or (vol_ratio is None or vol_ratio >= 1.15)
+            mom_ok = (not use_vol_mom) or ((rsi is None or rsi >= 50.0) or macd_turning_up)
+            if vol_ok and mom_ok:
+                triggered_code = "B1"
+                reason = f"MA{ma_period} 轉平翻揚（斜率 {slope:+.2f}%），股價由下突破均線（乖離 {bias:+.2f}%）"
 
         # B3: Rising MA + pullback near MA without breaking down + rebound
         if (
             triggered_code is None
             and rules_cfg["B3"]
             and ma_rising
+            and ma200_bull_ok
             and c > ma
             and pc >= prev_ma * 0.997
             and len(recent_below) == 0
             and bull_candle
         ):
             low_dist_pct = (min(l, float(prev_bar["low"]), pc) - ma) / ma * 100.0
-            # Confirm there was a pullback from higher levels recently
             recent_max_bias = max(
                 (bias_series[j] for j in range(max(ma_period - 1, i - 10), i) if bias_series[j] is not None),
                 default=0.0,
             )
-            if -0.5 <= low_dist_pct <= pullback_band and recent_max_bias >= pullback_band + 1.0 and bias <= pullback_band + 2.5:
+            mom_ok = (not use_vol_mom) or ((rsi is None or rsi >= 45.0) and (m_hist is None or macd_turning_up))
+            if (
+                -0.5 <= low_dist_pct <= pullback_band
+                and recent_max_bias >= pullback_band + 1.0
+                and bias <= pullback_band + 2.5
+                and mom_ok
+            ):
                 triggered_code = "B3"
                 reason = f"MA{ma_period} 上揚中回測均線支撐不破（近均線 {low_dist_pct:+.2f}%），當日止跌轉強"
 
-        # B4: Extreme negative BIAS rebound
-        if (
-            triggered_code is None
-            and rules_cfg["B4"]
-            and prev_bias <= neg_extreme
-            and bias > prev_bias
-            and bull_candle
-        ):
-            triggered_code = "B4"
-            reason = f"相對 MA{ma_period} 負乖離過大（前日 {prev_bias:+.2f}% → 今日 {bias:+.2f}%），出現止跌反彈"
+        # B4: Extreme negative BIAS rebound (Fixed or Adaptive Z-Score)
+        if triggered_code is None and rules_cfg["B4"] and ma200_b4_ok and bias > prev_bias and bull_candle:
+            if use_adaptive_bias and prev_z is not None:
+                b4_extreme_ok = (prev_z <= -z_thresh) and (prev_bias <= neg_extreme * 0.6)
+            else:
+                b4_extreme_ok = prev_bias <= neg_extreme
+            mom_ok = (not use_vol_mom) or (
+                prev_rsi is None or rsi is None or (prev_rsi <= 38.0 and rsi > prev_rsi)
+            )
+            if b4_extreme_ok and mom_ok:
+                triggered_code = "B4"
+                z_txt = f"・Z-Score {prev_z:+.2f}σ" if (use_adaptive_bias and prev_z is not None) else ""
+                reason = f"相對 MA{ma_period} 負乖離過大（前日 {prev_bias:+.2f}% → 今日 {bias:+.2f}%{z_txt}），出現止跌反彈"
 
         # --- SELL RULES (priority: S2 -> S1 -> S3 -> S4) ---
         if triggered_code is None:
@@ -1170,6 +1330,7 @@ def detect_granville_signals(
             if (
                 rules_cfg["S2"]
                 and ma_falling
+                and ma200_bear_ok
                 and pc >= prev_ma * (1.0 - buf_pct / 200.0)
                 and c < ma * (1.0 - buf_pct / 100.0)
                 and 1 <= len(recent_above) <= max(3, fb_win - 2)
@@ -1180,7 +1341,8 @@ def detect_granville_signals(
                     (bias_series[j] for j in recent_above if bias_series[j] is not None),
                     default=0.0,
                 )
-                if max_recent_bias <= fb_max_depth:
+                mom_ok = (not use_vol_mom) or ((rsi is None or rsi <= 55.0) and (m_hist is None or macd_turning_down))
+                if max_recent_bias <= fb_max_depth and mom_ok:
                     triggered_code = "S2"
                     reason = f"MA{ma_period} 下彎（斜率 {slope:+.2f}%），假突破後再度跌回均線下方（乖離 {bias:+.2f}%）"
 
@@ -1194,14 +1356,18 @@ def detect_granville_signals(
                 and longer_above_count >= 5
                 and bear_candle
             ):
-                triggered_code = "S1"
-                reason = f"MA{ma_period} 轉平下彎（斜率 {slope:+.2f}%），股價有效跌破均線（乖離 {bias:+.2f}%）"
+                vol_ok = (not use_vol_mom) or (vol_ratio is None or vol_ratio >= 1.10)
+                mom_ok = (not use_vol_mom) or ((rsi is None or rsi <= 50.0) or macd_turning_down)
+                if vol_ok and mom_ok:
+                    triggered_code = "S1"
+                    reason = f"MA{ma_period} 轉平下彎（斜率 {slope:+.2f}%），股價有效跌破均線（乖離 {bias:+.2f}%）"
 
         if triggered_code is None:
             # S3: Falling MA + rebound approaching MA without breaking above + rejection (disabled by default)
             if (
                 rules_cfg["S3"]
                 and ma_falling
+                and ma200_bear_ok
                 and c < ma
                 and pc <= prev_ma * 1.003
                 and len(recent_above) == 0
@@ -1212,20 +1378,31 @@ def detect_granville_signals(
                     (bias_series[j] for j in range(max(ma_period - 1, i - 10), i) if bias_series[j] is not None),
                     default=0.0,
                 )
-                if -pullback_band <= high_dist_pct <= 0.5 and recent_min_bias <= -(pullback_band + 1.0) and bias >= -(pullback_band + 2.5):
+                mom_ok = (not use_vol_mom) or ((rsi is None or rsi <= 55.0) and (m_hist is None or macd_turning_down))
+                if (
+                    -pullback_band <= high_dist_pct <= 0.5
+                    and recent_min_bias <= -(pullback_band + 1.0)
+                    and bias >= -(pullback_band + 2.5)
+                    and mom_ok
+                ):
                     triggered_code = "S3"
                     reason = f"MA{ma_period} 下彎中反彈逼近均線遇壓（近均線 {high_dist_pct:+.2f}%），當日轉弱收黑"
 
         if triggered_code is None:
-            # S4: Extreme positive BIAS pullback
-            if (
-                rules_cfg["S4"]
-                and prev_bias >= pos_extreme
-                and bias < prev_bias
-                and bear_candle
-            ):
-                triggered_code = "S4"
-                reason = f"相對 MA{ma_period} 正乖離過大（前日 {prev_bias:+.2f}% → 今日 {bias:+.2f}%），高檔轉弱拉回"
+            # S4: Extreme positive BIAS pullback (Fixed or Adaptive Z-Score + optional RSI/MACD exhaustion)
+            if rules_cfg["S4"] and bias < prev_bias and bear_candle:
+                if use_adaptive_bias and prev_z is not None:
+                    s4_extreme_ok = (prev_z >= z_thresh) and (prev_bias >= pos_extreme * 0.6)
+                else:
+                    s4_extreme_ok = prev_bias >= pos_extreme
+                mom_ok = (not use_vol_mom) or (
+                    (prev_rsi is not None and rsi is not None and prev_rsi >= 68.0 and rsi < prev_rsi)
+                    or macd_fading_high
+                )
+                if s4_extreme_ok and mom_ok:
+                    triggered_code = "S4"
+                    z_txt = f"・Z-Score {prev_z:+.2f}σ" if (use_adaptive_bias and prev_z is not None) else ""
+                    reason = f"相對 MA{ma_period} 正乖離過大（前日 {prev_bias:+.2f}% → 今日 {bias:+.2f}%{z_txt}），高檔轉弱拉回"
 
         if triggered_code is None:
             continue
@@ -1242,7 +1419,17 @@ def detect_granville_signals(
         last_side_idx[side] = i
         last_rule_idx[triggered_code] = i
 
-        # 20-day forward evaluation
+        if use_ma200_trend and ma200_val is not None and triggered_code in ("B2", "B3", "S2", "S3"):
+            filter_notes.append("MA200多頭" if side == "buy" else "MA200偏空")
+        if use_vol_mom:
+            if vol_ratio is not None and triggered_code in ("B1", "S1"):
+                filter_notes.append(f"量比 {vol_ratio:.2f}x")
+            if rsi is not None:
+                filter_notes.append(f"RSI {rsi:.1f}")
+        if filter_notes:
+            reason = f"{reason} [{' / '.join(filter_notes)}]"
+
+        # Primary horizon forward evaluation (default 20 trading days)
         future_idx = i + horizon_days
         matured = future_idx < total_bars
         if matured:
@@ -1260,6 +1447,23 @@ def detect_granville_signals(
             win = (ret_pct < 0.0) if matured else None
             hedge_pct = round(-ret_pct, 2)
 
+        # Secondary 60-day trend horizon forward evaluation
+        future60_idx = i + secondary_horizon_days
+        matured_60d = future60_idx < total_bars
+        if matured_60d:
+            eval60_close = float(bars[future60_idx]["close"])
+            eval60_date = bars[future60_idx]["date"]
+        else:
+            eval60_close = float(bars[-1]["close"])
+            eval60_date = bars[-1]["date"]
+        ret_60d_pct = round((eval60_close - c) / c * 100.0, 2)
+        if side == "buy":
+            win_60d = (ret_60d_pct > 0.0) if matured_60d else None
+            hedge_60d_pct = None
+        else:
+            win_60d = (ret_60d_pct < 0.0) if matured_60d else None
+            hedge_60d_pct = round(-ret_60d_pct, 2)
+
         signals.append({
             "index": i,
             "date": bar["date"],
@@ -1270,7 +1474,10 @@ def detect_granville_signals(
             "price": round(c, 4),
             "ma_value": round(ma, 4),
             "bias_pct": round(bias, 2),
+            "bias_z": curr_z,
             "slope_pct": round(slope, 2),
+            "rsi14": rsi,
+            "vol_ratio": round(vol_ratio, 2) if vol_ratio is not None else None,
             "reason": reason,
             "horizon_days": horizon_days,
             "matured": matured,
@@ -1279,9 +1486,16 @@ def detect_granville_signals(
             "return_20d_pct": ret_pct,
             "hedge_avoided_pct": hedge_pct,
             "win": win,
+            "secondary_horizon_days": secondary_horizon_days,
+            "matured_60d": matured_60d,
+            "eval_60d_date": eval60_date,
+            "eval_60d_close": round(eval60_close, 4),
+            "return_60d_pct": ret_60d_pct,
+            "hedge_avoided_60d_pct": hedge_60d_pct,
+            "win_60d": win_60d,
         })
 
-    backtest = _compute_backtest_summary(signals, horizon_days)
+    backtest = _compute_backtest_summary(signals, horizon_days, secondary_horizon_days)
     latest_bar_date = bars[-1]["date"] if bars else None
     today_signals = [s for s in signals if s["date"] == latest_bar_date]
     recent_cutoff = max(0, total_bars - 5)
@@ -1291,6 +1505,7 @@ def detect_granville_signals(
         "status": "ready",
         "ma_period": ma_period,
         "noise_mode": noise_mode if noise_mode in NOISE_PRESETS else "standard",
+        "filters": filters_cfg,
         "bars_available": total_bars,
         "bars_required": required_bars,
         "warmup_remaining": 0,
@@ -1304,9 +1519,43 @@ def detect_granville_signals(
     }
 
 
-def _empty_backtest(horizon_days: int) -> dict[str, Any]:
+def _calc_profit_metrics(signed_outcomes: list[float]) -> dict[str, Any]:
+    """Compute profit factor, avg win, avg loss, payoff ratio from signed strategy outcomes (%)."""
+    if not signed_outcomes:
+        return {
+            "avg_win_pct": None,
+            "avg_loss_pct": None,
+            "payoff_ratio": None,
+            "profit_factor": None,
+            "expectancy_pct": None,
+        }
+    wins = [x for x in signed_outcomes if x > 0]
+    losses = [abs(x) for x in signed_outcomes if x < 0]
+    avg_win = round(sum(wins) / len(wins), 2) if wins else None
+    avg_loss = round(sum(losses) / len(losses), 2) if losses else None
+    payoff = round(avg_win / avg_loss, 2) if (avg_win is not None and avg_loss and avg_loss > 0) else (99.0 if avg_win and not losses else None)
+    gross_profit = sum(wins)
+    gross_loss = sum(losses)
+    if gross_loss > 0:
+        pf = round(gross_profit / gross_loss, 2)
+    elif gross_profit > 0:
+        pf = 99.0
+    else:
+        pf = None
+    expectancy = round(sum(signed_outcomes) / len(signed_outcomes), 2)
+    return {
+        "avg_win_pct": avg_win,
+        "avg_loss_pct": avg_loss,
+        "payoff_ratio": payoff,
+        "profit_factor": pf,
+        "expectancy_pct": expectancy,
+    }
+
+
+def _empty_backtest(horizon_days: int, secondary_horizon_days: int = 60) -> dict[str, Any]:
     return {
         "horizon_days": horizon_days,
+        "secondary_horizon_days": secondary_horizon_days,
         "total_signals": 0,
         "matured_signals": 0,
         "buy": {
@@ -1316,6 +1565,11 @@ def _empty_backtest(horizon_days: int) -> dict[str, Any]:
             "win_rate_pct": None,
             "avg_return_pct": None,
             "median_return_pct": None,
+            "avg_win_pct": None,
+            "avg_loss_pct": None,
+            "payoff_ratio": None,
+            "profit_factor": None,
+            "expectancy_pct": None,
         },
         "sell": {
             "count": 0,
@@ -1324,6 +1578,30 @@ def _empty_backtest(horizon_days: int) -> dict[str, Any]:
             "hedge_win_rate_pct": None,
             "avg_stock_return_pct": None,
             "avg_avoided_drop_pct": None,
+            "avg_win_pct": None,
+            "avg_loss_pct": None,
+            "payoff_ratio": None,
+            "profit_factor": None,
+            "expectancy_pct": None,
+        },
+        "horizon_60d": {
+            "days": secondary_horizon_days,
+            "buy": {
+                "matured": 0,
+                "wins": 0,
+                "win_rate_pct": None,
+                "avg_return_pct": None,
+                "payoff_ratio": None,
+                "profit_factor": None,
+            },
+            "sell": {
+                "matured": 0,
+                "hedge_wins": 0,
+                "hedge_win_rate_pct": None,
+                "avg_avoided_drop_pct": None,
+                "payoff_ratio": None,
+                "profit_factor": None,
+            },
         },
         "by_rule": {
             code: {
@@ -1336,14 +1614,19 @@ def _empty_backtest(horizon_days: int) -> dict[str, Any]:
                 "win_rate_pct": None,
                 "avg_return_pct": None,
                 "avg_avoided_drop_pct": None,
+                "profit_factor": None,
             }
             for code in ALL_RULES
         },
     }
 
 
-def _compute_backtest_summary(signals: list[dict[str, Any]], horizon_days: int) -> dict[str, Any]:
-    summary = _empty_backtest(horizon_days)
+def _compute_backtest_summary(
+    signals: list[dict[str, Any]],
+    horizon_days: int,
+    secondary_horizon_days: int = 60,
+) -> dict[str, Any]:
+    summary = _empty_backtest(horizon_days, secondary_horizon_days)
     summary["total_signals"] = len(signals)
 
     buy_all = [s for s in signals if s["side"] == "buy"]
@@ -1362,16 +1645,48 @@ def _compute_backtest_summary(signals: list[dict[str, Any]], horizon_days: int) 
         summary["buy"]["win_rate_pct"] = round(buy_wins / len(buy_mat) * 100.0, 1)
         summary["buy"]["avg_return_pct"] = round(sum(buy_rets) / len(buy_rets), 2)
         summary["buy"]["median_return_pct"] = round(statistics.median(buy_rets), 2)
+        summary["buy"].update(_calc_profit_metrics(buy_rets))
 
     summary["sell"]["count"] = len(sell_all)
     summary["sell"]["matured"] = len(sell_mat)
     if sell_mat:
         sell_rets = [float(s["return_20d_pct"]) for s in sell_mat]
+        avoid_rets = [-r for r in sell_rets]
         hedge_wins = sum(1 for s in sell_mat if s["win"])
         summary["sell"]["hedge_wins"] = hedge_wins
         summary["sell"]["hedge_win_rate_pct"] = round(hedge_wins / len(sell_mat) * 100.0, 1)
         summary["sell"]["avg_stock_return_pct"] = round(sum(sell_rets) / len(sell_rets), 2)
-        summary["sell"]["avg_avoided_drop_pct"] = round(-sum(sell_rets) / len(sell_rets), 2)
+        summary["sell"]["avg_avoided_drop_pct"] = round(sum(avoid_rets) / len(avoid_rets), 2)
+        summary["sell"].update(_calc_profit_metrics(avoid_rets))
+
+    # Secondary 60-day trend window summary
+    buy_mat60 = [s for s in buy_all if s.get("matured_60d")]
+    if buy_mat60:
+        b60_rets = [float(s["return_60d_pct"]) for s in buy_mat60]
+        b60_wins = sum(1 for s in buy_mat60 if s.get("win_60d"))
+        b60_pm = _calc_profit_metrics(b60_rets)
+        summary["horizon_60d"]["buy"] = {
+            "matured": len(buy_mat60),
+            "wins": b60_wins,
+            "win_rate_pct": round(b60_wins / len(buy_mat60) * 100.0, 1),
+            "avg_return_pct": round(sum(b60_rets) / len(b60_rets), 2),
+            "payoff_ratio": b60_pm["payoff_ratio"],
+            "profit_factor": b60_pm["profit_factor"],
+        }
+
+    sell_mat60 = [s for s in sell_all if s.get("matured_60d")]
+    if sell_mat60:
+        s60_avoid = [-float(s["return_60d_pct"]) for s in sell_mat60]
+        s60_wins = sum(1 for s in sell_mat60 if s.get("win_60d"))
+        s60_pm = _calc_profit_metrics(s60_avoid)
+        summary["horizon_60d"]["sell"] = {
+            "matured": len(sell_mat60),
+            "hedge_wins": s60_wins,
+            "hedge_win_rate_pct": round(s60_wins / len(sell_mat60) * 100.0, 1),
+            "avg_avoided_drop_pct": round(sum(s60_avoid) / len(s60_avoid), 2),
+            "payoff_ratio": s60_pm["payoff_ratio"],
+            "profit_factor": s60_pm["profit_factor"],
+        }
 
     for code in ALL_RULES:
         r_all = [s for s in signals if s["rule"] == code]
@@ -1386,7 +1701,11 @@ def _compute_backtest_summary(signals: list[dict[str, Any]], horizon_days: int) 
             entry["win_rate_pct"] = round(wins / len(r_mat) * 100.0, 1)
             entry["avg_return_pct"] = round(sum(rets) / len(rets), 2)
             if GRANVILLE_RULE_META[code]["side"] == "sell":
-                entry["avg_avoided_drop_pct"] = round(-sum(rets) / len(rets), 2)
+                avoid = [-r for r in rets]
+                entry["avg_avoided_drop_pct"] = round(sum(avoid) / len(avoid), 2)
+                entry["profit_factor"] = _calc_profit_metrics(avoid)["profit_factor"]
+            else:
+                entry["profit_factor"] = _calc_profit_metrics(rets)["profit_factor"]
 
     return summary
 
@@ -1420,6 +1739,7 @@ def build_stock_analysis(
     enabled_rules = g_cfg.get("enabled_rules", DEFAULT_ENABLED_RULES)
     noise_mode = g_cfg.get("noise_mode", "standard")
     horizon_days = int(g_cfg.get("backtest_horizon_days", 20))
+    filters_cfg = g_cfg.get("filters", DEFAULT_GRANVILLE_FILTERS)
 
     closes = [float(b["close"]) for b in bars]
     volumes = [float(b["volume"]) for b in bars]
@@ -1439,6 +1759,7 @@ def build_stock_analysis(
         enabled_rules=enabled_rules,
         noise_mode=noise_mode,
         horizon_days=horizon_days,
+        filters=filters_cfg,
     )
 
     # Latest quote metrics (prefer live info price, fallback to latest bar close)

@@ -23,6 +23,7 @@ from typing import Any
 from stocktracker_core import (
     CATEGORY_LABELS,
     DEFAULT_PORTFOLIO_PATH,
+    GRANVILLE_FILTER_META,
     GRANVILLE_RULE_META,
     NOISE_PRESETS,
     PortfolioStore,
@@ -337,6 +338,7 @@ def run_scan(
         "previous_market_date": state.get("last_market_date"),
         "noise_mode": granville_cfg["noise_mode"],
         "enabled_rules": granville_cfg["enabled_rules"],
+        "filters": granville_cfg.get("filters", {}),
         "total_scanned": len(holdings),
         "ready_count": sum(1 for x in scanned_items if x["status"] == "ready"),
         "warmup_count": len(warmup_list),
@@ -414,6 +416,12 @@ def format_console_report(report: dict[str, Any]) -> str:
     lines.append(f"  最新交易日     : {report['market_date'] or '無法取得'}")
     lines.append(f"  降噪模式       : {noise_label} ({report['noise_mode']})")
     lines.append(f"  開啟規則       : {', '.join(enabled_list)}  |  關閉: {', '.join(disabled_list) or '無'}")
+    active_filters = [
+        GRANVILLE_FILTER_META[k]["name"]
+        for k, v in (report.get("filters") or {}).items()
+        if v and k in GRANVILLE_FILTER_META
+    ]
+    lines.append(f"  強化濾網       : {', '.join(active_filters) if active_filters else '無（純經典葛蘭碧）'}")
     lines.append(
         f"  標的統計       : 共 {report['total_scanned']} 檔 "
         f"(就緒 {report['ready_count']} / Warmup {report['warmup_count']} / 錯誤 {report['error_count']})"
