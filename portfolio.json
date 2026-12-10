@@ -134,19 +134,19 @@
   "granville": {
     "enabled_rules": {
       "B1": true,
-      "B2": false,
+      "B2": true,
       "B3": true,
-      "B4": false,
+      "B4": true,
       "S1": true,
       "S2": true,
       "S3": false,
-      "S4": false
+      "S4": true
     },
-    "noise_mode": "strict",
-    "backtest_horizon_days": 60,
+    "noise_mode": "standard",
+    "backtest_horizon_days": 20,
     "filters": {
-      "adaptive_bias": true,
-      "ma200_trend_filter": true,
+      "adaptive_bias": false,
+      "ma200_trend_filter": false,
       "volume_momentum_confirm": true,
       "extended_backtest_metrics": true
     }
@@ -159,7 +159,7 @@
     "notify_on_warmup": false
   },
   "ui": {
-    "default_period": "2y",
+    "default_period": "5y",
     "default_chart_type": "candlestick",
     "default_subchart": "bias",
     "show_ma20": true,

@@ -111,8 +111,8 @@ ALL_FILTERS = (
 )
 
 DEFAULT_GRANVILLE_FILTERS: dict[str, bool] = {
-    "adaptive_bias": True,
-    "ma200_trend_filter": True,
+    "adaptive_bias": False,
+    "ma200_trend_filter": False,
     "volume_momentum_confirm": True,
     "extended_backtest_metrics": True,
 }
